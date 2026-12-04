@@ -4,6 +4,8 @@ A simple client-side Fabric mod for Minecraft: Java Edition that reflects in-gam
 
 When your player takes damage or dies, the mod raises the output strength of a DG-LAB Coyote 3.0 through the DG-LAB app's socket control mode, then lets it decay again. The mod talks to the app on your phone over your local network; the app keeps talking to the device over Bluetooth.
 
+There's also a Forge version of this mod for Minecraft: Java Edition 1.8.9. You can find it [here](https://github.com/urntt/dglab-forge).
+
 ## Safety and risks
 
 **This mod drives an electrical stimulation device from game events. Read this section before you use it.**
