@@ -17,13 +17,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Stands in for the DG-LAB app in the game tests. It connects to the address a pairing QR code holds, binds the way
  * the app does, records every message it receives, and answers strength commands with strength reports like the
- * app: the strength changes as commanded, but never beyond the limit.
+ * app: the strength changes as commanded, but never beyond the limit. Like a WebSocket client, it answers the server's
+ * close frame with its own, and it records whether anything failed on the way.
  */
 final class FakeDgLabApp implements WebSocket.Listener, AutoCloseable {
 	private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -35,7 +38,10 @@ final class FakeDgLabApp implements WebSocket.Listener, AutoCloseable {
 	private final String terminalId;
 	private final List<SocketMessage> messages = new CopyOnWriteArrayList<>();
 	private final StringBuilder partialText = new StringBuilder();
-	private volatile boolean closed = false;
+	private volatile int closeStatus = -1;
+	private volatile boolean closeAnswered = false;
+	private volatile @Nullable Throwable failure;
+	private volatile @Nullable Duration closeAnswerDelay = Duration.ZERO;
 	private CompletableFuture<?> sendQueue = CompletableFuture.completedFuture(null);
 	private final int[] strength = new int[2];
 	private final int[] limit = new int[2];
@@ -113,8 +119,53 @@ final class FakeDgLabApp implements WebSocket.Listener, AutoCloseable {
 	 * Queues a text message. A WebSocket accepts one send at a time, and messages are sent both by the test and in
 	 * answer to commands, so each send waits for the one before it.
 	 */
-	synchronized void sendRaw(final String text) {
-		this.sendQueue = this.sendQueue.thenCompose(done -> this.socket.sendText(text, true));
+	void sendRaw(final String text) {
+		this.enqueue(() -> this.socket.sendText(text, true));
+	}
+
+	/**
+	 * Answers the server's close frame only after {@code delay}, as an app on a slow network would.
+	 */
+	void answerCloseAfter(final Duration delay) {
+		this.closeAnswerDelay = delay;
+	}
+
+	/** Never answers the server's close frame, as an app that froze would. */
+	void ignoreCloseFrame() {
+		this.closeAnswerDelay = null;
+	}
+
+	/** The status code of the server's close frame, or -1 if none arrived. */
+	int closeStatus() {
+		return this.closeStatus;
+	}
+
+	/** Waits until the server's close frame has arrived. */
+	void awaitCloseFrame() {
+		this.awaitCondition("the server's close frame", () -> this.closeStatus != -1);
+	}
+
+	/**
+	 * Waits until the closing handshake is over and checks that it went as it should: the server sent a normal close
+	 * frame, and no send of this app failed, as one would after the server reset the connection.
+	 */
+	void awaitClosedNormally(final String who) {
+		this.awaitCondition("the closing handshake of " + who, () -> this.closeAnswered || this.failure != null);
+		GameTestSupport.check(this.failure == null, who + " must not see the connection fail, got " + this.failure);
+		GameTestSupport.checkEquals(WebSocket.NORMAL_CLOSURE, this.closeStatus, "the close status " + who + " received");
+	}
+
+	private synchronized CompletableFuture<?> enqueue(final Supplier<CompletableFuture<WebSocket>> send) {
+		CompletableFuture<?> sent = this.sendQueue.thenCompose(done -> send.get());
+		sent.whenComplete((socket, error) -> this.recordFailure(error));
+		this.sendQueue = sent;
+		return sent;
+	}
+
+	private void recordFailure(final @Nullable Throwable error) {
+		if (error != null && this.failure == null) {
+			this.failure = error;
+		}
 	}
 
 	/** The commands received so far, in order: the {@code message} of every {@code msg} message. */
@@ -142,10 +193,6 @@ final class FakeDgLabApp implements WebSocket.Listener, AutoCloseable {
 		return this.messages.stream().filter(condition).findFirst().orElseThrow();
 	}
 
-	void awaitClosed() {
-		this.awaitCondition("the connection to close", () -> this.closed);
-	}
-
 	/**
 	 * Disconnects. The connection is dropped without waiting for a closing handshake, as when a phone leaves the
 	 * network.
@@ -154,7 +201,6 @@ final class FakeDgLabApp implements WebSocket.Listener, AutoCloseable {
 	public void close() {
 		this.socket.abort();
 		this.client.shutdownNow();
-		this.closed = true;
 	}
 
 	@Override
@@ -177,15 +223,26 @@ final class FakeDgLabApp implements WebSocket.Listener, AutoCloseable {
 		return null;
 	}
 
+	/**
+	 * Answers the close frame once {@link #closeAnswerDelay} has passed. Meanwhile the strength reports this app owes
+	 * still go out, as they would from the app.
+	 */
 	@Override
 	public CompletionStage<?> onClose(final WebSocket webSocket, final int statusCode, final String reason) {
-		this.closed = true;
-		return null;
+		this.closeStatus = statusCode;
+		Duration delay = this.closeAnswerDelay;
+		if (delay == null) {
+			// The WebSocket answers by itself once the returned stage completes, so this one never does.
+			return new CompletableFuture<>();
+		}
+		return CompletableFuture.runAsync(() -> { }, CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS))
+				.thenCompose(done -> this.enqueue(() -> webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "")))
+				.whenComplete((answered, error) -> this.closeAnswered = true);
 	}
 
 	@Override
 	public void onError(final WebSocket webSocket, final Throwable error) {
-		this.closed = true;
+		this.recordFailure(error);
 	}
 
 	private synchronized void applyStrengthCommand(final SocketMessage message) {

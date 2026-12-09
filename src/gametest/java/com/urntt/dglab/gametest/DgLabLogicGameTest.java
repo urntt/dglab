@@ -30,18 +30,25 @@ import com.urntt.dglab.waveform.Waveform;
 import com.urntt.dglab.waveform.WaveformPreset;
 import com.urntt.dglab.waveform.WaveformSlot;
 import java.io.IOException;
+import java.net.http.WebSocket;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.locale.Language;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Checks everything that needs no world: the protocol, waveforms, the configuration file, the strength rules, the
@@ -50,6 +57,10 @@ import net.minecraft.locale.Language;
 @SuppressWarnings("UnstableApiUsage")
 public final class DgLabLogicGameTest implements FabricClientGameTest {
 	private static final long TIMEOUT_NANOS = 10_000_000_000L;
+	/** How long the fake app takes to answer a close frame, as an app on a slow network would. */
+	private static final Duration SLOW_CLOSE_ANSWER = Duration.ofMillis(300);
+	/** Allowed beyond the closing handshake's timeout before a stopped server must have closed its connections. */
+	private static final long CLOSE_TOLERANCE_MILLIS = 1000;
 
 	@Override
 	public void runTest(final ClientGameTestContext context) {
@@ -65,8 +76,9 @@ public final class DgLabLogicGameTest implements FabricClientGameTest {
 			checkOutputMultiplier(directory);
 			checkPairingQr();
 			checkPairingServer();
+			checkGameExit(context, directory);
 			checkPauseMenuStatus(directory);
-		} catch (IOException | FormatException | ChecksumException e) {
+		} catch (IOException | FormatException | ChecksumException | InterruptedException | ExecutionException | TimeoutException e) {
 			throw new AssertionError(e);
 		}
 	}
@@ -555,7 +567,7 @@ public final class DgLabLogicGameTest implements FabricClientGameTest {
 		check(!PairingUrl.isValidHost(""), "an empty host is not valid");
 	}
 
-	private static void checkPairingServer() throws IOException {
+	private static void checkPairingServer() throws IOException, InterruptedException, ExecutionException, TimeoutException {
 		List<String> events = Collections.synchronizedList(new ArrayList<>());
 		PairingServer server = new PairingServer(Runnable::run, new PairingServer.Listener() {
 			@Override
@@ -620,7 +632,7 @@ public final class DgLabLogicGameTest implements FabricClientGameTest {
 				first.await("the notice that the first app was replaced", message -> message.type().equals(SocketMessage.TYPE_BREAK)
 						&& message.message().equals(SocketMessage.CODE_PEER_DISCONNECTED));
 				checkEquals(List.of("strength-1+2+0", "clear-1", "strength-2+2+0", "clear-2"), first.commands(), "commands to the replaced app");
-				first.awaitClosed();
+				first.awaitClosedNormally("the replaced app");
 				await("the takeover", () -> events.equals(List.of("bound", report, "unbound", "bound", report)));
 				check(server.send("clear-2"), "a command after a takeover must be sent");
 				second.await("the command after the takeover", message -> message.message().equals("clear-2"));
@@ -630,11 +642,29 @@ public final class DgLabLogicGameTest implements FabricClientGameTest {
 				checkEquals(SocketMessage.CODE_OK, second.requestBind(server.terminalId()), "a repeated bind request");
 				checkEquals(5, events.size(), "events after a repeated bind request");
 
-				// Stopping the server disconnects the app.
-				server.stop();
+				// Stopping the server ends the connection with the closing handshake. The server keeps reading until
+				// the app has answered its close frame, so that the app's late reports cannot provoke a TCP reset,
+				// which could drop the commands that leave the device silent.
+				check(server.send(AppCommands.setStrength(Channel.A, 30)), "a command before stopping must be sent");
+				await("the report of the raised strength", () -> events.contains("strength-30+0+100+100"));
+				int sentBefore = second.commands().size();
+				for (String command : AppCommands.silenceAll()) {
+					check(server.send(command), "a command that leaves the device silent must be sent");
+				}
+				second.answerCloseAfter(SLOW_CLOSE_ANSWER);
+				CompletableFuture<Void> stopped = server.stop();
+				long stopStart = System.nanoTime();
 				checkEquals(PairingServer.State.STOPPED, server.state(), "state after stopping");
-				second.awaitClosed();
+				check(!server.send("clear-1"), "a command after stopping must not be sent");
+				second.awaitCloseFrame();
+				check(!stopped.isDone(), "the connection must stay open until the app answers the close frame");
+				stopped.get(PairingServer.CLOSE_TIMEOUT_MILLIS + CLOSE_TOLERANCE_MILLIS, TimeUnit.MILLISECONDS);
+				long stopMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stopStart);
+				second.awaitClosedNormally("the app of a stopped server");
+				checkEquals(AppCommands.silenceAll(), second.commandsAfter(sentBefore), "commands before the close frame");
+				checkEquals(0, second.strength(Channel.A), "channel A of the app of a stopped server");
 				checkEquals("unbound", events.getLast(), "last event when the server stops");
+				LOGGER.info("Closing handshake took {} ms with the app answering after {} ms", stopMillis, SLOW_CLOSE_ANSWER.toMillis());
 			}
 
 			// A port that is taken is reported instead of retried.
@@ -644,9 +674,74 @@ public final class DgLabLogicGameTest implements FabricClientGameTest {
 			}
 			server.start(port);
 			await("the server to listen after a failure", () -> server.state() == PairingServer.State.LISTENING);
+
+			// An app that never answers the close frame is disconnected once the closing handshake times out.
+			try (FakeDgLabApp frozen = FakeDgLabApp.connect(pairingUrl)) {
+				frozen.bind(100, 100);
+				frozen.ignoreCloseFrame();
+				long start = System.nanoTime();
+				server.stop().get(PairingServer.CLOSE_TIMEOUT_MILLIS + CLOSE_TOLERANCE_MILLIS, TimeUnit.MILLISECONDS);
+				long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+				check(millis >= PairingServer.CLOSE_TIMEOUT_MILLIS - 100, "the server must wait for the app's answer, closed after " + millis + " ms");
+				checkEquals(WebSocket.NORMAL_CLOSURE, frozen.closeStatus(), "close status the frozen app received");
+				LOGGER.info("A connection whose app never answered closed after {} ms", millis);
+			}
+			server.start(port);
+			await("the server to listen after a stop", () -> server.state() == PairingServer.State.LISTENING);
 			LOGGER.info("Pairing server checks passed on port {}", port);
 		} finally {
 			server.close();
+		}
+	}
+
+	/**
+	 * When the game exits, the controller leaves the device silent and waits for the closing handshake, so that the
+	 * commands reach the app before the process ends. It waits only as long as the handshake's timeout allows.
+	 */
+	private static void checkGameExit(final ClientGameTestContext context, final Path directory) throws IOException {
+		long answered = exitGame(context, directory, SLOW_CLOSE_ANSWER);
+		check(answered >= SLOW_CLOSE_ANSWER.toMillis(), "exiting must wait for the app to answer the close frame, took " + answered + " ms");
+		long frozen = exitGame(context, directory, null);
+		check(frozen <= PairingServer.CLOSE_TIMEOUT_MILLIS + CLOSE_TOLERANCE_MILLIS, "exiting must not wait for a frozen app much longer than the timeout, took " + frozen + " ms");
+		LOGGER.info("Exiting took {} ms with an app answering after {} ms, and {} ms with a frozen app", answered, SLOW_CLOSE_ANSWER.toMillis(), frozen);
+	}
+
+	/**
+	 * Binds an app that answers close frames after {@code closeAnswerDelay}, or never if it is null, raises channel
+	 * A, exits the game, and returns how long {@link DgLabController#close()} took. The controller runs on the client
+	 * thread, as in the game.
+	 */
+	private static long exitGame(final ClientGameTestContext context, final Path directory,
+			final @Nullable Duration closeAnswerDelay) throws IOException {
+		DgLabConfig config = DgLabConfig.load(directory.resolve("game-exit-" + UUID.randomUUID() + ".json"));
+		DgLabController controller = context.computeOnClient(client -> new DgLabController(config, client::schedule));
+		int port = freePort();
+		controller.server().start(port);
+		await("the server to listen before exiting", () -> controller.server().state() == PairingServer.State.LISTENING);
+		try (FakeDgLabApp app = FakeDgLabApp.connect(PairingUrl.of(LOOPBACK, port, controller.server().terminalId()))) {
+			app.bind(100, 100);
+			context.waitFor(client -> controller.strength().isBound());
+			check(controller.server().send(AppCommands.setStrength(Channel.A, 30)), "a command before exiting must be sent");
+			await("channel A to rise before exiting", () -> app.strength(Channel.A) == 30);
+			int sentBefore = app.commands().size();
+			if (closeAnswerDelay == null) {
+				app.ignoreCloseFrame();
+			} else {
+				app.answerCloseAfter(closeAnswerDelay);
+			}
+			long millis = context.computeOnClient(client -> {
+				long start = System.nanoTime();
+				controller.close();
+				return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+			});
+			checkEquals(AppCommands.silenceAll(), app.commandsAfter(sentBefore), "commands when the game exits");
+			if (closeAnswerDelay == null) {
+				checkEquals(WebSocket.NORMAL_CLOSURE, app.closeStatus(), "close status a frozen app received when the game exits");
+			} else {
+				app.awaitClosedNormally("the app when the game exits");
+			}
+			checkEquals(0, app.strength(Channel.A), "channel A after the game exits");
+			return millis;
 		}
 	}
 

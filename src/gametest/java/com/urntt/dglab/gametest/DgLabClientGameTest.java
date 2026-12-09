@@ -326,7 +326,7 @@ public final class DgLabClientGameTest implements FabricClientGameTest {
 	private static FakeDgLabApp checkServerToggle(final ClientGameTestContext context, final FakeDgLabApp app) {
 		KeyMapping key = bindKey(context, ToggleSetting.SERVER_ENABLED.keyName());
 		context.getInput().pressKey(key);
-		app.awaitClosed();
+		app.awaitClosedNormally("the app when the connection server is switched off");
 		context.waitFor(client -> DgLabClient.controller().server().state() == PairingServer.State.STOPPED);
 		context.waitFor(client -> !DgLabClient.controller().strength().isBound());
 		check(!loadSavedConfig().get(ToggleSetting.SERVER_ENABLED), "the stopped server must be saved");

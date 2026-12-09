@@ -101,7 +101,8 @@ public final class DgLabController implements PairingServer.Listener {
 	}
 
 	/**
-	 * Brings both channels to zero and shuts the connection server down for good. Called when the game exits.
+	 * Brings both channels to zero and shuts the connection server down for good. Called when the game exits; it
+	 * returns once the apps have answered the closing handshake, or its timeout has passed.
 	 */
 	public void close() {
 		this.zeroOutput();

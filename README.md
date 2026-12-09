@@ -52,7 +52,7 @@ Each of the device's two channels follows the same rules, with its own numbers:
 - **Death** adds a fixed amount on top.
 - A **damage waveform** plays during the hold time, and a **recovery waveform** while strength remains.
 
-Leaving the world, turning **DG-LAB Output** off, or stopping the connection server sets both channels to zero.
+Leaving the world, turning **DG-LAB Output** off, or stopping the connection server sets both channels to zero. When the connection ends, for example because the server stops or the game exits, the mod waits up to 2 seconds for the app to confirm the end of the connection, so that the commands that set the strength to zero are not lost on the way.
 
 ### Key bindings
 
