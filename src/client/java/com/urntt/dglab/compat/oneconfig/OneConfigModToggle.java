@@ -5,7 +5,9 @@ import com.urntt.dglab.config.ToggleSetting;
 import org.polyfrost.oneconfig.api.toggle.v1.ModToggle;
 
 /**
- * The switch on the mod's card in OneConfig. It is the master switch, {@link ToggleSetting#ENABLED}.
+ * The master switch, {@link ToggleSetting#ENABLED}, offered through OneConfig's {@code oneconfig:toggle} entrypoint.
+ * OneConfig 1.11.2 registers it under the mod ID, but looks up the switch on the mod's card by the tree's ID, so the
+ * card uses the tree's {@code enabled} option, which is the same master switch, instead.
  */
 public final class OneConfigModToggle implements ModToggle {
 	@Override

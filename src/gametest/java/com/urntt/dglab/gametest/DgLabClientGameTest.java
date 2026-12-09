@@ -29,6 +29,7 @@ import com.urntt.dglab.DgLabClient;
 import com.urntt.dglab.config.ChannelOption;
 import com.urntt.dglab.config.DgLabConfig;
 import com.urntt.dglab.config.ToggleSetting;
+import com.urntt.dglab.gametest.mixin.AbstractWidgetAccessor;
 import com.urntt.dglab.hud.PauseMenuStatus;
 import com.urntt.dglab.hud.StrengthHud;
 import com.urntt.dglab.protocol.AppCommands;
@@ -46,8 +47,12 @@ import com.urntt.dglab.waveform.WaveformSlot;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -55,9 +60,17 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.gui.components.AbstractSelectionList;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.ContainerObjectSelectionList;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Plays in a singleplayer world with a fake DG-LAB app connected, and checks what the app receives when the player
@@ -72,6 +85,10 @@ public final class DgLabClientGameTest implements FabricClientGameTest {
 	private static final int TIMING_TOLERANCE = 3;
 	/** The GUI scale at which the screens are checked for fitting into a small window. */
 	private static final int COMPACT_GUI_SCALE = 2;
+	/** Tooltips with at least this many lines are kept as screenshots. */
+	private static final int LONG_TOOLTIP_LINES = 3;
+	/** The space between a list's edge and a row the tooltip check scrolls into view, as vanilla's lists leave it. */
+	private static final int ROW_MARGIN = 2;
 	/** The GUI scale at which the long screens show all their rows at once. */
 	private static final int FULL_GUI_SCALE = 1;
 	/** Vanilla's label of a button that resets one setting. */
@@ -102,6 +119,7 @@ public final class DgLabClientGameTest implements FabricClientGameTest {
 				checkOpenSettingsKey(context);
 				checkResetButtons(context);
 				checkScreens(context);
+				checkTooltips(context);
 
 				// Leave the world with strength on both channels.
 				resetConfig(context);
@@ -563,6 +581,133 @@ public final class DgLabClientGameTest implements FabricClientGameTest {
 
 		runCommand(context, "dglab strength set 0 0");
 		context.waitFor(client -> DgLabClient.controller().strength().strength(Channel.A) == 0);
+	}
+
+	/**
+	 * Hovers every widget that has a tooltip, on every screen, with the real mouse, and checks that vanilla draws
+	 * its tooltip completely on the screen. The tests run in the smallest window the game allows; at the compact GUI
+	 * scale and in English, usually the longest language, tooltips have the least room. Long tooltips are kept as
+	 * screenshots to look at.
+	 */
+	private static void checkTooltips(final ClientGameTestContext context) {
+		resetConfig(context);
+		setLanguage(context, "en_us");
+		setGuiScale(context, COMPACT_GUI_SCALE);
+		String window = context.computeOnClient(client -> client.getWindow().getScreenWidth() + "x"
+				+ client.getWindow().getScreenHeight() + " (" + client.getWindow().getGuiScaledWidth() + "x"
+				+ client.getWindow().getGuiScaledHeight() + " in GUI coordinates)");
+		LOGGER.info("Checking tooltips in a {} window", window);
+		Map<String, Supplier<Screen>> screens = new LinkedHashMap<>();
+		screens.put("config", () -> new DgLabConfigScreen(null));
+		screens.put("strength", () -> new StrengthScreen(new DgLabConfigScreen(null)));
+		screens.put("connection", () -> new ConnectionScreen(new DgLabConfigScreen(null), DgLabClient.config()));
+		screens.put("two-player", () -> new TwoPlayerScreen(new DgLabConfigScreen(null), DgLabClient.config()));
+		screens.put("pairing", () -> new PairingScreen(null));
+		screens.put("waveforms", () -> new WaveformScreen(new DgLabConfigScreen(null)));
+		Set<List<String>> screenshotted = new HashSet<>();
+		int count = 0;
+		for (Map.Entry<String, Supplier<Screen>> screen : screens.entrySet()) {
+			context.setScreen(screen.getValue());
+			context.waitTicks(2);
+			count += checkTooltipsOnScreen(context, screen.getKey(), screenshotted);
+		}
+		// The waveforms screen is still open; its first slot leads to the editor.
+		clickButton(context, "options.dglab.waveform.edit");
+		context.waitTicks(2);
+		count += checkTooltipsOnScreen(context, "waveform-editor", screenshotted);
+		clickButton(context, "gui.cancel");
+		context.getInput().setCursorPos(0, 0);
+		context.setScreen(() -> null);
+		LOGGER.info("All {} tooltips fit on the screen; {} long ones were kept as screenshots", count, screenshotted.size());
+	}
+
+	/** Checks the tooltip of every widget on the current screen and returns how many there were. */
+	private static int checkTooltipsOnScreen(final ClientGameTestContext context, final String screenName,
+			final Set<List<String>> screenshotted) {
+		List<AbstractWidget> widgets = context.computeOnClient(client -> {
+			List<AbstractWidget> found = new ArrayList<>();
+			collectWidgetsWithTooltips(client.gui.screen(), found);
+			return found;
+		});
+		for (AbstractWidget widget : widgets) {
+			// A list places its rows while it renders, so the row is in view two ticks later.
+			context.runOnClient(client -> scrollIntoView(client.gui.screen(), widget));
+			context.waitTicks(2);
+			double[] centre = context.computeOnClient(client -> {
+				double scale = client.getWindow().getScreenWidth() / (double) client.getWindow().getGuiScaledWidth();
+				return new double[] {(widget.getX() + widget.getWidth() / 2.0) * scale, (widget.getY() + widget.getHeight() / 2.0) * scale};
+			});
+			context.getInput().setCursorPos(centre[0], centre[1]);
+			context.waitTicks(1);
+			DrawnTooltips.clear();
+			context.waitFor(client -> DrawnTooltips.last() != null);
+			DrawnTooltips.Tooltip drawn = DrawnTooltips.last();
+			List<String> lines = context.computeOnClient(client -> tooltipOf(widget).toCharSequence(client).stream()
+					.map(DgLabClientGameTest::text).toList());
+			String description = "the tooltip of \"" + widget.getMessage().getString() + "\" on the " + screenName + " screen";
+			checkEquals(lines.size(), drawn.lines(), "lines of " + description);
+			check(drawn.fits(), description + " runs off the screen: " + drawn + ", text " + lines);
+			if (lines.size() >= LONG_TOOLTIP_LINES && screenshotted.add(lines)) {
+				context.takeScreenshot("tooltip-" + screenName + "-" + screenshotted.size());
+			}
+		}
+		LOGGER.info("{} tooltips fit on the {} screen", widgets.size(), screenName);
+		return widgets.size();
+	}
+
+	private static void collectWidgetsWithTooltips(final ContainerEventHandler container, final List<AbstractWidget> widgets) {
+		for (GuiEventListener child : container.children()) {
+			if (child instanceof AbstractWidget widget && widget.isVisible() && tooltipOf(widget) != null) {
+				widgets.add(widget);
+			}
+			if (child instanceof ContainerEventHandler nested) {
+				collectWidgetsWithTooltips(nested, widgets);
+			}
+		}
+	}
+
+	private static @Nullable Tooltip tooltipOf(final AbstractWidget widget) {
+		return ((AbstractWidgetAccessor) widget).dglabGametest$tooltip().get();
+	}
+
+	/** Scrolls the list that holds {@code widget}, if any, until the widget's row is completely in view. */
+	private static void scrollIntoView(final ContainerEventHandler container, final AbstractWidget widget) {
+		for (GuiEventListener child : container.children()) {
+			if (child instanceof AbstractSelectionList<?> list) {
+				for (GuiEventListener entry : list.children()) {
+					if (entry instanceof ContainerObjectSelectionList.Entry<?> row && contains(row, widget)) {
+						int above = row.getY() - ROW_MARGIN - list.getY();
+						int below = row.getY() + row.getHeight() + ROW_MARGIN - list.getBottom();
+						if (above < 0) {
+							list.setScrollAmount(list.scrollAmount() + above);
+						} else if (below > 0) {
+							list.setScrollAmount(list.scrollAmount() + below);
+						}
+					}
+				}
+			}
+			if (child instanceof ContainerEventHandler nested) {
+				scrollIntoView(nested, widget);
+			}
+		}
+	}
+
+	private static boolean contains(final ContainerEventHandler container, final GuiEventListener widget) {
+		for (GuiEventListener child : container.children()) {
+			if (child == widget || child instanceof ContainerEventHandler nested && contains(nested, widget)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String text(final FormattedCharSequence line) {
+		StringBuilder text = new StringBuilder();
+		line.accept((index, style, codePoint) -> {
+			text.appendCodePoint(codePoint);
+			return true;
+		});
+		return text.toString();
 	}
 
 	private static void setGuiScale(final ClientGameTestContext context, final int scale) {

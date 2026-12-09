@@ -12,6 +12,9 @@
 			"com.urntt.dglab.gametest.DgLabOneConfigGameTest"
 		]
 	},
+	"mixins": [
+		"dglab-gametest.mixins.json"
+	],
 	"depends": {
 		"dglab": "*"
 	}

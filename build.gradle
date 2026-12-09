@@ -121,11 +121,14 @@ processResources {
 	}
 }
 
-processClientResources {
-	inputs.properties resourceProperties
+// The mod's mixins live in the client source set, and the game tests have mixins of their own.
+["processClientResources", "processGametestResources"].each { name ->
+	tasks.named(name) {
+		inputs.properties resourceProperties
 
-	filesMatching("*.mixins.json") {
-		expand resourceProperties
+		filesMatching("*.mixins.json") {
+			expand resourceProperties
+		}
 	}
 }
 

@@ -6,6 +6,7 @@ import static com.urntt.dglab.gametest.GameTestSupport.check;
 import static com.urntt.dglab.gametest.GameTestSupport.checkEquals;
 import static com.urntt.dglab.gametest.GameTestSupport.clickButton;
 import static com.urntt.dglab.gametest.GameTestSupport.configure;
+import static com.urntt.dglab.gametest.GameTestSupport.get;
 import static com.urntt.dglab.gametest.GameTestSupport.loadSavedConfig;
 import static com.urntt.dglab.gametest.GameTestSupport.resetConfig;
 import static com.urntt.dglab.gametest.GameTestSupport.setLanguage;
@@ -24,14 +25,17 @@ import com.urntt.dglab.screen.WaveformScreen;
 import com.urntt.dglab.server.PairingServer;
 import com.urntt.dglab.waveform.WaveformPreset;
 import com.urntt.dglab.waveform.WaveformSlot;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.KeyMapping;
@@ -58,6 +62,15 @@ final class OneConfigChecks {
 	/** The key that opens OneConfig unless the player changes it. */
 	private static final String ONECONFIG_KEY = "key.keyboard.right.shift";
 	private static final int ONECONFIG_KEY_HOLD_TICKS = 3;
+	/** Ticks to give OneConfig to save after its screen closed, if it were to save the tree. */
+	private static final int SAVE_WAIT_TICKS = 40;
+	/**
+	 * The share of a screenshot of OneConfig's mod list that the name bar of the mod's card covers at least. The bar
+	 * covers about 0.6%; the blinking text cursor in OneConfig's filter box can change a dozen pixels on its own.
+	 */
+	private static final double CARD_MIN_SHARE = 0.003;
+	/** Ticks a click on the mod's card may take to reach the master switch. */
+	private static final int CLICK_WAIT_TICKS = 20;
 
 	private OneConfigChecks() {
 	}
@@ -73,6 +86,9 @@ final class OneConfigChecks {
 		checkListenPort(context, tree);
 		checkModToggle(context);
 		takeScreenshots(context, tree);
+		// Closing OneConfig's screen and leaving the world are when OneConfig saves its trees.
+		context.waitTicks(SAVE_WAIT_TICKS);
+		checkNoStoredCopy(context, "after its screen was closed");
 		resetConfig(context);
 	}
 
@@ -88,14 +104,19 @@ final class OneConfigChecks {
 				+ WaveformSlot.values().length + 2 + List.of("listen_port", "qr_address", "qr_port", "output_multiplier", "hud_x", "hud_y",
 						"second_player", "quit_strength").size();
 		checkEquals(expected, names.size(), "number of entries in OneConfig");
+		checkNoStoredCopy(context, "before its screen was opened");
+	}
 
+	/** No file named after the tree exists anywhere in OneConfig's folder. */
+	private static void checkNoStoredCopy(final ClientGameTestContext context, final String when) {
 		Path folder = context.computeOnClient(client -> ConfigManager.active().getFolder());
 		try (Stream<Path> files = Files.exists(folder) ? Files.walk(folder) : Stream.empty()) {
 			List<Path> copies = files.filter(path -> path.getFileName().toString().equals(DgLabOneConfig.ID)).toList();
-			check(copies.isEmpty(), "OneConfig must not store the settings, found " + copies);
+			check(copies.isEmpty(), "OneConfig must not store the settings " + when + ", found " + copies);
 		} catch (IOException e) {
 			throw new AssertionError(e);
 		}
+		LOGGER.info("OneConfig stored no copy of the settings {}", when);
 	}
 
 	/** A change made in OneConfig reaches the mod and its file right away. */
@@ -242,20 +263,24 @@ final class OneConfigChecks {
 				&& DgLabClient.controller().server().state() == PairingServer.State.LISTENING);
 	}
 
+	/**
+	 * The {@code oneconfig:toggle} entrypoint is the master switch. OneConfig 1.11.2 does not use it for the mod's
+	 * card ({@link #checkModCard} checks the card itself), so this only checks the class.
+	 */
 	private static void checkModToggle(final ClientGameTestContext context) {
 		OneConfigModToggle toggle = new OneConfigModToggle();
-		check(context.computeOnClient(client -> toggle.isEnabled()), "the card's switch must show the output on");
+		check(context.computeOnClient(client -> toggle.isEnabled()), "the oneconfig:toggle switch must show the output on");
 		context.runOnClient(client -> toggle.setEnabled(false));
-		check(!loadSavedConfig().get(ToggleSetting.ENABLED), "the card's switch must turn the output off");
+		check(!loadSavedConfig().get(ToggleSetting.ENABLED), "the oneconfig:toggle switch must turn the output off");
 		configure(context, config -> config.set(ToggleSetting.ENABLED, true));
-		check(context.computeOnClient(client -> toggle.isEnabled()), "the card's switch must follow the master switch");
+		check(context.computeOnClient(client -> toggle.isEnabled()), "the oneconfig:toggle switch must follow the master switch");
 	}
 
-	/** OneConfig's own screen, on the mod list and on the mod's page, in both languages. */
 	/**
 	 * Opens OneConfig in a world with its default key, as a player would, and takes screenshots of its mod list and
-	 * of the mod's page in both languages. On the mod's page, it also checks the buttons that open the mod's own
-	 * screens. OneConfig's key is a key binding of the game, which only works in a world.
+	 * of the mod's page in both languages. On the mod list, it checks the switch on the mod's card; on the mod's
+	 * page, the buttons that open the mod's own screens. OneConfig's key is a key binding of the game, which only
+	 * works in a world.
 	 */
 	private static void takeScreenshots(final ClientGameTestContext context, final Tree tree) {
 		context.runOnClient(client -> {
@@ -266,17 +291,10 @@ final class OneConfigChecks {
 			singleplayer.getConnection().waitForChunksRender();
 			for (String language : List.of("en_us", "zh_cn")) {
 				setLanguage(context, language);
-				context.setScreen(() -> null);
-				// OneConfig looks at the held keys once per tick, so the key is held for longer than one.
-				InputConstants.Key key = InputConstants.getKey(ONECONFIG_KEY);
-				context.getInput().holdKey(key);
-				context.waitTicks(ONECONFIG_KEY_HOLD_TICKS);
-				context.getInput().releaseKey(key);
-				context.waitFor(client -> client.gui.screen() != null);
-				LOGGER.info("{} opened {}", ONECONFIG_KEY, context.computeOnClient(client -> client.gui.screen().getClass().getName()));
-				context.getInput().setCursorPos(0, 0);
-				context.waitTicks(20);
-				context.takeScreenshot("oneconfig-" + language + "-mods");
+				Path modList = openModList(context, "oneconfig-" + language + "-mods");
+				if (language.equals("en_us")) {
+					checkModCard(context, modList);
+				}
 				// What OneConfig calls the mod ID of a page is the ID of its tree.
 				context.runOnClient(client -> OneConfigUI.open(new OneConfigDestination.ModConfig(OneConfigPages.modConfig(DgLabOneConfig.ID))));
 				context.waitTicks(20);
@@ -286,6 +304,96 @@ final class OneConfigChecks {
 			}
 		}
 		setLanguage(context, "en_us");
+	}
+
+	/** Opens OneConfig's mod list with its key, in game with no screen open, and takes a screenshot of it. */
+	private static Path openModList(final ClientGameTestContext context, final String screenshot) {
+		context.setScreen(() -> null);
+		// OneConfig looks at the held keys once per tick, so the key is held for longer than one.
+		InputConstants.Key key = InputConstants.getKey(ONECONFIG_KEY);
+		context.getInput().holdKey(key);
+		context.waitTicks(ONECONFIG_KEY_HOLD_TICKS);
+		context.getInput().releaseKey(key);
+		context.waitFor(client -> client.gui.screen() != null);
+		LOGGER.info("{} opened {}", ONECONFIG_KEY, context.computeOnClient(client -> client.gui.screen().getClass().getName()));
+		context.getInput().setCursorPos(0, 0);
+		context.waitTicks(20);
+		return context.takeScreenshot(screenshot);
+	}
+
+	/**
+	 * The switch on the mod's card is the master switch: it shows its state, and clicking it flips it. OneConfig
+	 * makes the tree's option named {@code enabled} the card's switch. Its screen has no API to ask, so this compares
+	 * the mod list with the master switch on, {@code switchedOn}, and off: the pixels that are OneConfig's blue in
+	 * the first and its grey in the second are the card's name bar, which is the switch. The check then clicks the
+	 * middle of the bar with the real mouse. This depends on how OneConfig draws its cards; if it fails after an
+	 * update of OneConfig, look at the screenshots first.
+	 */
+	private static void checkModCard(final ClientGameTestContext context, final Path switchedOn) {
+		check(get(context, ToggleSetting.ENABLED), "the master switch must be on for the first screenshot");
+		context.setScreen(() -> null);
+		configure(context, config -> config.set(ToggleSetting.ENABLED, false));
+		Path switchedOff = openModList(context, "oneconfig-en_us-mods-off");
+		configure(context, config -> config.set(ToggleSetting.ENABLED, true));
+		try {
+			BufferedImage on = ImageIO.read(switchedOn.toFile());
+			BufferedImage off = ImageIO.read(switchedOff.toFile());
+			checkEquals(on.getWidth() + "x" + on.getHeight(), off.getWidth() + "x" + off.getHeight(), "size of the screenshots of the mod list");
+			int count = 0;
+			int left = Integer.MAX_VALUE;
+			int top = Integer.MAX_VALUE;
+			int right = -1;
+			int bottom = -1;
+			for (int y = 0; y < on.getHeight(); y++) {
+				for (int x = 0; x < on.getWidth(); x++) {
+					if (isOneConfigBlue(on.getRGB(x, y)) && isOneConfigGrey(off.getRGB(x, y))) {
+						count++;
+						left = Math.min(left, x);
+						top = Math.min(top, y);
+						right = Math.max(right, x);
+						bottom = Math.max(bottom, y);
+					}
+				}
+			}
+			double share = count / (double) (on.getWidth() * on.getHeight());
+			LOGGER.info("{} pixels ({}% of the screenshot) of the mod list turned from OneConfig's blue to its grey with the master switch, within x {}..{}, y {}..{}",
+					count, String.format(Locale.ROOT, "%.2f", share * 100), left, right, top, bottom);
+			check(share >= CARD_MIN_SHARE, "the switch on the mod's card in OneConfig must follow the master switch: only "
+					+ count + " pixels changed from blue to grey between " + switchedOn.getFileName() + " and " + switchedOff.getFileName());
+			// Screenshots have the window's size, so their pixels are the cursor's coordinates.
+			clickModCard(context, (left + right) / 2.0, (top + bottom) / 2.0);
+		} catch (IOException e) {
+			throw new AssertionError(e);
+		}
+	}
+
+	/** Clicks the switch on the mod's card twice, and checks that the master switch goes off and back on. */
+	private static void clickModCard(final ClientGameTestContext context, final double x, final double y) {
+		openModList(context, "oneconfig-en_us-mods-before-click");
+		for (boolean expected : List.of(false, true)) {
+			context.getInput().setCursorPos(x, y);
+			context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+			for (int tick = 0; tick < CLICK_WAIT_TICKS && get(context, ToggleSetting.ENABLED) != expected; tick++) {
+				context.waitTicks(1);
+			}
+			checkEquals(expected, get(context, ToggleSetting.ENABLED), "master switch after clicking the switch on the mod's card");
+			checkEquals(expected, loadSavedConfig().get(ToggleSetting.ENABLED), "saved master switch after clicking the switch on the mod's card");
+		}
+		context.getInput().setCursorPos(0, 0);
+		LOGGER.info("Clicking the switch on the mod's card at ({}, {}) turned the master switch off and on again", x, y);
+		context.setScreen(() -> null);
+	}
+
+	private static boolean isOneConfigBlue(final int rgb) {
+		int red = rgb >> 16 & 0xFF;
+		int blue = rgb & 0xFF;
+		return blue > 200 && blue - red > 150;
+	}
+
+	private static boolean isOneConfigGrey(final int rgb) {
+		int red = rgb >> 16 & 0xFF;
+		int blue = rgb & 0xFF;
+		return Math.abs(blue - red) < 40 && blue < 120;
 	}
 
 	/** Each button opens one of the mod's own screens, and "Done" there returns to OneConfig. */
