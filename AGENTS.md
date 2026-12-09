@@ -62,6 +62,9 @@ The mod version itself follows [Semantic Versioning](https://semver.org/); the `
   - A listen port typed in OneConfig is applied one second after the last change, so the server does not restart for every digit.
   - The switch on the mod's card in OneConfig (`oneconfig:toggle`) is the master switch.
 - Every change is saved to the configuration file immediately.
+- The configuration deliberately does not follow the house configuration of the user's Fabric mod workflow (configuration modes, scene rules, a multiplayer mode, and a server list). The user decided this because:
+  - The mod drives an electrical stimulation device, so what the screens show must be exactly what drives it. One file decides the output; no mode, scene, server, or OneConfig profile may change it behind the player's back.
+  - Those rules exist to switch gameplay features per scene or server. This mod changes no gameplay and sends nothing to servers, and the master switch with its key binding already turns the output off at once.
 - Resetting follows vanilla's key binds screen: every slider has its own "Reset" button, disabled while the slider is at its default, and every settings page has a "Reset Page" button in its footer for everything on that page. Pages that save immediately extend `DgLabOptionsScreen`, which provides both; on the pages with "Done" and "Cancel", a reset only fills in the defaults. The samples in the waveform editor are data without defaults, so the editor only has the page button, which loads the slot's default preset.
 - The `/dglab` client command exposes status, pairing, the connection server, strength, the output multiplier, the toggles, the per-channel numbers, and waveform tests.
 
