@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Update to Minecraft 26.4.
+- Render the mod icon at 512 x 512 pixels instead of 128 x 128, so it stays sharp where it is shown large.
 
 ### Fixed
 

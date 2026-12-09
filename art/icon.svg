@@ -1,4 +1,9 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <!--
+    dglab's icon: a heart with a lightning bolt, wearing the hair clip of the user's other mods.
+    src/main/resources/assets/dglab/icon.png is rendered from this file at 512 x 512 pixels with a
+    transparent background; render it again whenever this file changes.
+  -->
   <rect width="1024" height="1024" fill="none"/>
   <g transform="translate(0 50)">
     <!-- hair clip -->

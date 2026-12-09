@@ -91,7 +91,7 @@ The mod version itself follows [Semantic Versioning](https://semver.org/); the `
 
 - Language: Java only.
 - Source sets: `src/main` holds only `fabric.mod.json` and the icon. All code and client resources live in `src/client`, and the client game tests live in `src/gametest`.
-- The icon is drawn in `assets/dglab/icon.svg`, its single source. `icon.png`, which Fabric, Mod Menu, and OneConfig read, is rendered from it at 128×128 with the command in `README.md`. Edit the SVG, never the PNG, and render the PNG again in the same change.
+- The icon follows those of the user's other mods: the same hair clip, with a heart holding a lightning bolt in place of their pictogram. Its source is `art/icon.svg`. `src/main/resources/assets/dglab/icon.png`, which Fabric, Mod Menu, and OneConfig read, is rendered from it at 512 x 512 pixels with a transparent background; edit the SVG, never the PNG, and render the PNG again in the same change.
 - Mixins: prefer the MixinExtras injectors bundled with Fabric Loader (for example `@ModifyExpressionValue` and `@WrapOperation`) over `@Redirect` and `@Overwrite`, to stay compatible with other mods and keep porting work small.
 - The mod's only mixin observes `LocalPlayer.hurtTo`, which receives every health value the server sends. It remembers the previous health itself: by the time `hurtTo` runs, the player's health has usually been updated through its synced entity data already, so comparing with `getHealth()` finds no damage.
 - The game tests have mixins of their own in `com.urntt.dglab.gametest.mixin`, which only the `gametest` source set contains: one records where vanilla draws each tooltip.
