@@ -29,6 +29,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -66,7 +67,7 @@ final class OneConfigChecks {
 	private static final int SAVE_WAIT_TICKS = 40;
 	/**
 	 * The share of a screenshot of OneConfig's mod list that the name bar of the mod's card covers at least. The bar
-	 * covers about 0.6%; the blinking text cursor in OneConfig's filter box can change a dozen pixels on its own.
+	 * covers about 0.6%.
 	 */
 	private static final double CARD_MIN_SHARE = 0.003;
 	/** Ticks a click on the mod's card may take to reach the master switch. */
@@ -325,9 +326,10 @@ final class OneConfigChecks {
 	 * The switch on the mod's card is the master switch: it shows its state, and clicking it flips it. OneConfig
 	 * makes the tree's option named {@code enabled} the card's switch. Its screen has no API to ask, so this compares
 	 * the mod list with the master switch on, {@code switchedOn}, and off: the pixels that are OneConfig's blue in
-	 * the first and its grey in the second are the card's name bar, which is the switch. The check then clicks the
-	 * middle of the bar with the real mouse. This depends on how OneConfig draws its cards; if it fails after an
-	 * update of OneConfig, look at the screenshots first.
+	 * the first and its grey in the second are the card's name bar, which is the switch. Only the largest connected
+	 * region of them counts, because the blinking text cursor in OneConfig's filter box can be blue in one screenshot
+	 * and not in the other. The check then clicks the middle of the bar with the real mouse. This depends on how
+	 * OneConfig draws its cards; if it fails after an update of OneConfig, look at the screenshots first.
 	 */
 	private static void checkModCard(final ClientGameTestContext context, final Path switchedOn) {
 		check(get(context, ToggleSetting.ENABLED), "the master switch must be on for the first screenshot");
@@ -339,32 +341,75 @@ final class OneConfigChecks {
 			BufferedImage on = ImageIO.read(switchedOn.toFile());
 			BufferedImage off = ImageIO.read(switchedOff.toFile());
 			checkEquals(on.getWidth() + "x" + on.getHeight(), off.getWidth() + "x" + off.getHeight(), "size of the screenshots of the mod list");
+			int width = on.getWidth();
+			int height = on.getHeight();
+			boolean[] changed = new boolean[width * height];
 			int count = 0;
+			for (int y = 0; y < height; y++) {
+				for (int x = 0; x < width; x++) {
+					if (isOneConfigBlue(on.getRGB(x, y)) && isOneConfigGrey(off.getRGB(x, y))) {
+						changed[y * width + x] = true;
+						count++;
+					}
+				}
+			}
+			Region bar = largestRegion(changed, width, height);
+			double share = bar.size() / (double) (width * height);
+			LOGGER.info("{} pixels of the mod list turned from OneConfig's blue to its grey with the master switch; the largest region of them, {} pixels ({}% of the screenshot), lies within x {}..{}, y {}..{}",
+					count, bar.size(), String.format(Locale.ROOT, "%.2f", share * 100), bar.left(), bar.right(), bar.top(), bar.bottom());
+			check(share >= CARD_MIN_SHARE, "the switch on the mod's card in OneConfig must follow the master switch: only "
+					+ bar.size() + " pixels together changed from blue to grey between " + switchedOn.getFileName() + " and " + switchedOff.getFileName());
+			// Screenshots have the window's size, so their pixels are the cursor's coordinates.
+			clickModCard(context, (bar.left() + bar.right()) / 2.0, (bar.top() + bar.bottom()) / 2.0);
+		} catch (IOException e) {
+			throw new AssertionError(e);
+		}
+	}
+
+	/** The size and bounds of a connected region of pixels in a screenshot. */
+	private record Region(int size, int left, int top, int right, int bottom) {
+	}
+
+	/** Finds the largest region of marked pixels that touch each other at their edges. */
+	private static Region largestRegion(final boolean[] marked, final int width, final int height) {
+		Region largest = new Region(0, -1, -1, -1, -1);
+		boolean[] seen = new boolean[marked.length];
+		ArrayDeque<Integer> queue = new ArrayDeque<>();
+		for (int start = 0; start < marked.length; start++) {
+			if (!marked[start] || seen[start]) {
+				continue;
+			}
+			int size = 0;
 			int left = Integer.MAX_VALUE;
 			int top = Integer.MAX_VALUE;
 			int right = -1;
 			int bottom = -1;
-			for (int y = 0; y < on.getHeight(); y++) {
-				for (int x = 0; x < on.getWidth(); x++) {
-					if (isOneConfigBlue(on.getRGB(x, y)) && isOneConfigGrey(off.getRGB(x, y))) {
-						count++;
-						left = Math.min(left, x);
-						top = Math.min(top, y);
-						right = Math.max(right, x);
-						bottom = Math.max(bottom, y);
+			seen[start] = true;
+			queue.add(start);
+			while (!queue.isEmpty()) {
+				int pixel = queue.poll();
+				int x = pixel % width;
+				int y = pixel / width;
+				size++;
+				left = Math.min(left, x);
+				top = Math.min(top, y);
+				right = Math.max(right, x);
+				bottom = Math.max(bottom, y);
+				int[] neighbours = {
+						x > 0 ? pixel - 1 : -1, x < width - 1 ? pixel + 1 : -1,
+						y > 0 ? pixel - width : -1, y < height - 1 ? pixel + width : -1};
+				for (int neighbour : neighbours) {
+					if (neighbour >= 0 && marked[neighbour] && !seen[neighbour]) {
+						seen[neighbour] = true;
+						queue.add(neighbour);
 					}
 				}
 			}
-			double share = count / (double) (on.getWidth() * on.getHeight());
-			LOGGER.info("{} pixels ({}% of the screenshot) of the mod list turned from OneConfig's blue to its grey with the master switch, within x {}..{}, y {}..{}",
-					count, String.format(Locale.ROOT, "%.2f", share * 100), left, right, top, bottom);
-			check(share >= CARD_MIN_SHARE, "the switch on the mod's card in OneConfig must follow the master switch: only "
-					+ count + " pixels changed from blue to grey between " + switchedOn.getFileName() + " and " + switchedOff.getFileName());
-			// Screenshots have the window's size, so their pixels are the cursor's coordinates.
-			clickModCard(context, (left + right) / 2.0, (top + bottom) / 2.0);
-		} catch (IOException e) {
-			throw new AssertionError(e);
+			if (size > largest.size()) {
+				largest = new Region(size, left, top, right, bottom);
+			}
 		}
+		return largest;
 	}
 
 	/** Clicks the switch on the mod's card twice, and checks that the master switch goes off and back on. */
