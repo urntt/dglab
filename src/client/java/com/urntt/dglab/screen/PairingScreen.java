@@ -121,7 +121,7 @@ public final class PairingScreen extends Screen {
 		}
 
 		@Override
-		protected void extractWidgetRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
+		protected void extractWidgetRenderState(final GuiGraphicsExtractor graphics) {
 			graphics.fill(this.getX(), this.getY(), this.getRight(), this.getBottom(), LIGHT);
 			int left = this.getX() + PairingQr.QUIET_ZONE * this.moduleSize;
 			int top = this.getY() + PairingQr.QUIET_ZONE * this.moduleSize;

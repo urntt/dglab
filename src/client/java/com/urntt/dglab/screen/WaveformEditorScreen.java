@@ -265,7 +265,7 @@ public final class WaveformEditorScreen extends Screen {
 		}
 
 		@Override
-		protected void extractWidgetRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
+		protected void extractWidgetRenderState(final GuiGraphicsExtractor graphics) {
 			graphics.fill(this.getX(), this.getY(), this.getRight(), this.getBottom(), PREVIEW_BACKGROUND);
 			int count = WaveformEditorScreen.this.samples.size();
 			for (int index = 0; index < count; index++) {
@@ -359,17 +359,16 @@ public final class WaveformEditorScreen extends Screen {
 		}
 
 		@Override
-		public void extractContent(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY,
-				final boolean hovered, final float a) {
+		public void extractContent(final GuiGraphicsExtractor graphics, final boolean hovered) {
 			int x = this.getContentX();
 			int y = this.getContentY();
 			graphics.text(WaveformEditorScreen.this.font, this.time, x, y + (20 - WaveformEditorScreen.this.font.lineHeight) / 2 + 1, TEXT_COLOR);
 			this.intensitySlider.setPosition(x + TIME_WIDTH + SPACING, y);
 			this.frequencySlider.setPosition(x + TIME_WIDTH + SLIDER_WIDTH + 2 * SPACING, y);
 			this.modeButton.setPosition(this.getContentRight() - MODE_WIDTH, y);
-			this.intensitySlider.extractRenderState(graphics, mouseX, mouseY, a);
-			this.frequencySlider.extractRenderState(graphics, mouseX, mouseY, a);
-			this.modeButton.extractRenderState(graphics, mouseX, mouseY, a);
+			this.intensitySlider.extractRenderState(graphics);
+			this.frequencySlider.extractRenderState(graphics);
+			this.modeButton.extractRenderState(graphics);
 		}
 	}
 }

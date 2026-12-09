@@ -150,7 +150,7 @@ Run the client game tests. They start Minecraft and connect a simulated DG-LAB a
 ./gradlew runClientGameTest
 ```
 
-The game tests need a display. On a headless Linux machine, run them under Xvfb. Xvfb offers no sRGB-capable OpenGL visuals, so install Mesa's Vulkan driver (`mesa-vulkan-drivers` on Ubuntu) for the game to fall back to:
+The game tests need a display. On a headless Linux machine, run them under Xvfb. Xvfb offers no sRGB-capable OpenGL visuals, so install Mesa's Vulkan driver (`mesa-vulkan-drivers` on Ubuntu), which renders on the CPU. The test run allows the game to use such a device; the development client does not:
 
 ```bash
 xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew runClientGameTest
@@ -166,11 +166,13 @@ CI=true xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew runClientGameTest
 
 The multiplayer test starts a local dedicated server, so the test setup in `build.gradle` accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) for that test server.
 
-The tests run with [OneConfig](#oneconfig) installed, which `build.gradle` adds to the development game together with the mods it needs; none of them is included in the mod's jar. To run them without OneConfig, which checks that the mod works without it, add `-Pdglab.oneconfig=false`:
+The tests run without [OneConfig](#oneconfig) by default, which checks that the mod works without it. To run them with OneConfig installed, which also checks the integration, add `-PoneConfigRuntime=true`. `build.gradle` then adds OneConfig to the development game together with the mods it needs; none of them is included in the mod's jar. The same property runs `./gradlew runClient` with OneConfig.
 
 ```bash
-./gradlew runClientGameTest -Pdglab.oneconfig=false
+./gradlew runClientGameTest -PoneConfigRuntime=true
 ```
+
+With OneConfig installed, a failing test does not end the game, so on a headless machine run the tests under a time limit, for example `timeout 25m`.
 
 The tests cannot reach a real device. Changes to the protocol or to what is sent need a check with real hardware.
 

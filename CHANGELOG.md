@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Update to Minecraft 26.4.
+
 ### Fixed
 
 - Ending a connection to the app, by stopping the connection server, changing its port, binding another app, or exiting the game, now waits up to 2 seconds for the app to answer the WebSocket closing handshake. The connection used to close at once, so the app's next message could make the computer reset the connection, and a reset can discard the commands that set the strength to zero before the app has read them. On exit, the game now also waits for those commands to go out.

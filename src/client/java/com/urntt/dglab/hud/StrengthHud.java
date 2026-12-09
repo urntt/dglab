@@ -9,7 +9,6 @@ import com.urntt.dglab.protocol.Channel;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -23,7 +22,7 @@ public final class StrengthHud implements HudElement {
 	private static final int TEXT_COLOR = 0xFFFFFFFF;
 
 	@Override
-	public void extractRenderState(final GuiGraphicsExtractor graphics, final DeltaTracker deltaTracker) {
+	public void extractRenderState(final GuiGraphicsExtractor graphics) {
 		DgLabConfig config = DgLabClient.config();
 		Minecraft client = Minecraft.getInstance();
 		if (!config.get(ToggleSetting.HUD) || client.player == null) {

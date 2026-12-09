@@ -6,7 +6,6 @@ import com.urntt.dglab.config.DgLabConfig;
 import com.urntt.dglab.config.ToggleSetting;
 import java.util.List;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -27,8 +26,8 @@ public final class PauseMenuStatus {
 	public static void register() {
 		ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
 			if (isPauseMenu(screen)) {
-				ScreenEvents.afterExtract(screen).register((pauseMenu, graphics, mouseX, mouseY, a) -> StrengthHud.draw(
-						graphics, Screens.getFont(pauseMenu), lines(DgLabClient.config(), DgLabClient.controller()), WARNING_COLOR,
+				ScreenEvents.afterExtract(screen).register((pauseMenu, graphics) -> StrengthHud.draw(
+						graphics, pauseMenu.getFont(), lines(DgLabClient.config(), DgLabClient.controller()), WARNING_COLOR,
 						DgLabClient.config()));
 			}
 		});

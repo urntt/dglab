@@ -27,7 +27,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.suggestions.SuggestionContext;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
@@ -205,6 +205,6 @@ public final class DgLabCommand {
 	}
 
 	private static SuggestionProvider<FabricClientCommandSource> suggest(final Supplier<String[]> names) {
-		return (context, builder) -> SharedSuggestionProvider.suggest(names.get(), builder);
+		return (context, builder) -> SuggestionContext.suggest(names.get(), builder);
 	}
 }
