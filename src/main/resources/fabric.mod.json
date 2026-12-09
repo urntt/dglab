@@ -24,9 +24,6 @@
 		],
 		"oneconfig:config": [
 			"com.urntt.dglab.compat.oneconfig.OneConfigIntegration"
-		],
-		"oneconfig:toggle": [
-			"com.urntt.dglab.compat.oneconfig.OneConfigModToggle"
 		]
 	},
 	"mixins": [

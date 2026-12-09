@@ -15,7 +15,6 @@ import static com.urntt.dglab.gametest.GameTestSupport.unbindKey;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.urntt.dglab.DgLabClient;
 import com.urntt.dglab.compat.oneconfig.DgLabOneConfig;
-import com.urntt.dglab.compat.oneconfig.OneConfigModToggle;
 import com.urntt.dglab.config.ChannelOption;
 import com.urntt.dglab.config.DgLabConfig;
 import com.urntt.dglab.config.ToggleSetting;
@@ -70,6 +69,8 @@ final class OneConfigChecks {
 	 * covers about 0.6%.
 	 */
 	private static final double CARD_MIN_SHARE = 0.003;
+	/** The metadata OneConfig's {@code @MasterToggle} adds; its API has no constant for it. */
+	private static final String MASTER_TOGGLE_METADATA = "masterToggle";
 	/** Ticks a click on the mod's card may take to reach the master switch. */
 	private static final int CLICK_WAIT_TICKS = 20;
 
@@ -85,7 +86,7 @@ final class OneConfigChecks {
 		checkWritesFromTheMod(context, tree);
 		checkDefaults(context, tree);
 		checkListenPort(context, tree);
-		checkModToggle(context);
+		checkNoMarkedSwitch(tree);
 		takeScreenshots(context, tree);
 		// Closing OneConfig's screen and leaving the world are when OneConfig saves its trees.
 		context.waitTicks(SAVE_WAIT_TICKS);
@@ -265,16 +266,17 @@ final class OneConfigChecks {
 	}
 
 	/**
-	 * The {@code oneconfig:toggle} entrypoint is the master switch. OneConfig 1.11.2 does not use it for the mod's
-	 * card ({@link #checkModCard} checks the card itself), so this only checks the class.
+	 * No option carries the metadata of OneConfig's {@code @MasterToggle}. While a switch marked that way is off,
+	 * OneConfig locks every setting on the mod's page, and the connection and pairing settings must stay available
+	 * while the output is off. The card finds the master switch by its name instead ({@link #checkModCard}).
 	 */
-	private static void checkModToggle(final ClientGameTestContext context) {
-		OneConfigModToggle toggle = new OneConfigModToggle();
-		check(context.computeOnClient(client -> toggle.isEnabled()), "the oneconfig:toggle switch must show the output on");
-		context.runOnClient(client -> toggle.setEnabled(false));
-		check(!loadSavedConfig().get(ToggleSetting.ENABLED), "the oneconfig:toggle switch must turn the output off");
-		configure(context, config -> config.set(ToggleSetting.ENABLED, true));
-		check(context.computeOnClient(client -> toggle.isEnabled()), "the oneconfig:toggle switch must follow the master switch");
+	private static void checkNoMarkedSwitch(final Tree tree) {
+		List<String> marked = tree.map.values().stream()
+				.filter(node -> Boolean.TRUE.equals(node.getMetadata(MASTER_TOGGLE_METADATA)))
+				.map(Node::getID)
+				.toList();
+		checkEquals(List.of(), marked, "options marked as OneConfig's master switch");
+		checkEquals("enabled", ToggleSetting.ENABLED.id(), "ID of the master switch, which is the name OneConfig looks for");
 	}
 
 	/**

@@ -82,7 +82,6 @@ dependencies {
 		clientCompileOnly("org.polyfrost.oneconfig:${module}:${project.oneconfig_version}") { transitive = false }
 		gametestCompileOnly("org.polyfrost.oneconfig:${module}:${project.oneconfig_version}") { transitive = false }
 	}
-	clientCompileOnly("org.polyfrost.oneconfig:mod-toggles:${project.oneconfig_mod_toggles_version}") { transitive = false }
 	gametestCompileOnly("org.polyfrost.oneconfig:ui:${project.oneconfig_version}") { transitive = false }
 	// With -PoneConfigRuntime=true, the development client and the client game tests run with OneConfig installed.
 	if (providers.gradleProperty("oneConfigRuntime").map { it.toBoolean() }.getOrElse(false)) {
